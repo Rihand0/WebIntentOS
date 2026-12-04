@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { connection } from "next/server";
+import { requirePermission } from "@/lib/auth/access";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { getPaymentDetail } from "@/lib/repositories/payments";
@@ -13,7 +13,7 @@ export default function PaymentDetailPage(props: Props) {
 }
 
 async function Detail({ params }: Props) {
-  await connection();
+  await requirePermission("payments.read");
   const { id } = await params;
   if (!/^PAY-\d+$/.test(id)) notFound();
   const row = await getPaymentDetail(id);

@@ -1,4 +1,5 @@
 import "server-only";
+import { requirePermission } from "@/lib/auth/access";
 import { and, asc, count, eq, ilike, inArray, or } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { products } from "@/lib/db/schema";
@@ -8,6 +9,7 @@ import { likePattern, pageInfo } from "@/lib/dashboard/query";
 export async function listProducts(
   q: string, stock: StockFilter, requested: number
 ) {
+  await requirePermission("products.read");
   const db = getDb();
   const size = 10;
   const pattern = likePattern(q);
@@ -28,6 +30,7 @@ export async function listProducts(
 }
 
 export async function compareProducts(ids: string[]) {
+  await requirePermission("products.read");
   const selected = [...new Set(ids)].slice(0, 3);
   if (selected.length < 2) return [];
   return getDb().select().from(products)

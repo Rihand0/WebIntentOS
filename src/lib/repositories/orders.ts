@@ -1,4 +1,5 @@
 import "server-only";
+import { requirePermission } from "@/lib/auth/access";
 import { and, count, desc, eq, ilike, or } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { orders, products } from "@/lib/db/schema";
@@ -8,6 +9,7 @@ import { likePattern, pageInfo } from "@/lib/dashboard/query";
 export async function listOrders(
   q: string, status: OrderFilter, requested: number
 ) {
+  await requirePermission("orders.read");
   const db = getDb();
   const size = 5;
   const pattern = likePattern(q);

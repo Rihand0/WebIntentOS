@@ -1,4 +1,5 @@
 import "server-only";
+import { requirePermission } from "@/lib/auth/access";
 import { and, count, desc, eq, ilike, or } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { orders, payments } from "@/lib/db/schema";
@@ -11,6 +12,7 @@ export async function listPayments(
   q: string, status: PaymentFilter,
   failure: FailureFilter, requested: number
 ) {
+  await requirePermission("payments.read");
   const db = getDb();
   const size = 5;
   const pattern = likePattern(q);
@@ -33,6 +35,7 @@ export async function listPayments(
 }
 
 export async function getPaymentDetail(id: string) {
+  await requirePermission("payments.read");
   const [row] = await getDb().select({
     payment: payments, order: orders,
   }).from(payments)

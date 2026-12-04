@@ -9,3 +9,5 @@ import type { payments } from "./payments";
 export type Product = typeof products.$inferSelect;
 export type Order = typeof orders.$inferSelect;
 export type Payment = typeof payments.$inferSelect;
+
+export * from "./auth";

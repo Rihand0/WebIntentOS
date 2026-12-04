@@ -1,5 +1,6 @@
 import { Suspense } from "react";
-import { connection } from "next/server";
+import { can } from "@/lib/auth/policy";
+import { requirePermission } from "@/lib/auth/access";
 import Link from "next/link";
 import { getOverview } from "@/lib/repositories/reports";
 import { money } from "@/lib/dashboard/format";
@@ -16,7 +17,7 @@ export default function OverviewPage() {
 }
 
 async function OverviewData() {
-  await connection();
+  const actor = await requirePermission("overview.read");
   const data = await getOverview();
   return (
     <>
@@ -28,15 +29,15 @@ async function OverviewData() {
         <Stat title="Succeeded amount" value={money(data.capturedCents)} />
       </div>
       <div className="wi-card">
-        <h2>Start an investigation</h2>
-        <p className="wi-muted">
-          Find a failed payment and inspect its linked order.
-        </p>
+        <h2>Available workflows</h2>
         <div className="wi-actions">
-          <Link className="wi-link" href="/payments?status=failed">
-            View failed payments
-          </Link>
-          <Link className="wi-link" href="/reports">View reports</Link>
+          <Link className="wi-link" href="/products">Browse products</Link>
+          {can(actor.role, "payments.read") &&
+            <Link className="wi-link" href="/payments?status=failed">
+              View failed payments
+            </Link>}
+          {can(actor.role, "reports.read") &&
+            <Link className="wi-link" href="/reports">View reports</Link>}
         </div>
       </div>
       <p className="wi-notice">

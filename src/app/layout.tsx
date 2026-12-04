@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
 import "./dashboard.css";
-import { DashboardShell } from "@/components/dashboard/shell";
+import "./auth.css";
 
 export const metadata: Metadata = {
   title: "WebIntentOS | Operations",
@@ -14,9 +14,7 @@ export default function RootLayout({ children }: {
 }) {
   return (
     <html lang="en">
-      <body>
-        <DashboardShell>{children}</DashboardShell>
-      </body>
+      <body>{children}</body>
     </html>
   );
 }

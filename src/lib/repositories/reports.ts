@@ -1,4 +1,5 @@
 import "server-only";
+import { requirePermission } from "@/lib/auth/access";
 import { and, count, eq, gte, lt, sum } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { orders, payments, products } from "@/lib/db/schema";
@@ -6,6 +7,7 @@ import { periodWindow } from "@/lib/dashboard/period";
 import type { ReportPeriod } from "@/lib/dashboard/options";
 
 export async function getReport(period: ReportPeriod) {
+  await requirePermission("reports.read");
   const db = getDb();
   const { start, end } = periodWindow(period);
   const paymentWhere = and(
@@ -41,11 +43,23 @@ export async function getReport(period: ReportPeriod) {
   return { counts, total, orders: orderCount.total,
     capturedCents, refundedCents, failures };
 }
-
 export async function getOverview() {
-  const [report, [productCount]] = await Promise.all([
-    getReport("all"),
-    getDb().select({ total: count() }).from(products),
+  await requirePermission("overview.read");
+  const db = getDb();
+  const [[p], [o], [pay], [failed], [captured]] = await Promise.all([
+    db.select({ total: count() }).from(products),
+    db.select({ total: count() }).from(orders),
+    db.select({ total: count() }).from(payments),
+    db.select({ total: count() }).from(payments)
+      .where(eq(payments.status, "failed")),
+    db.select({ cents: sum(payments.amountCents) }).from(payments)
+      .where(eq(payments.status, "succeeded")),
   ]);
-  return { ...report, products: productCount.total };
+
+  const capturedCents = Number(captured.cents ?? 0);
+  if (!Number.isSafeInteger(capturedCents)) throw new Error("Unsafe total");
+  return {
+    products: p.total, orders: o.total, total: pay.total,
+    counts: { failed: failed.total }, capturedCents,
+  };
 }
