@@ -15,6 +15,13 @@
       "when": 1796380625851,
       "tag": "0001_graceful_wolfsbane",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796404541637,
+      "tag": "0002_handy_scorpion",
+      "breakpoints": true
     }
   ]
 }

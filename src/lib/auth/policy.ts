@@ -6,16 +6,23 @@ export type Permission =
   | "products.read"
   | "orders.read"
   | "payments.read"
-  | "reports.read";
+  | "reports.read"
+  | "intent.use"
+  | "history.read"
+  | "payments.retry"
+  | "payments.refund";
 
 const grants: Record<Role, readonly Permission[]> = {
-  viewer: ["overview.read", "products.read"],
+  viewer: ["overview.read", "products.read",
+    "intent.use", "history.read"],
   operator: [
     "overview.read", "products.read", "orders.read", "payments.read",
+    "intent.use", "history.read", "payments.retry",
   ],
   admin: [
     "overview.read", "products.read", "orders.read", "payments.read",
-    "reports.read",
+    "intent.use", "history.read", "payments.retry",
+    "reports.read", "payments.refund",
   ],
 };
 

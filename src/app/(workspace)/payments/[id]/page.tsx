@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { can } from "@/lib/auth/policy";
 import { requirePermission } from "@/lib/auth/access";
 import { notFound } from "next/navigation";
 import Link from "next/link";
@@ -13,7 +14,7 @@ export default function PaymentDetailPage(props: Props) {
 }
 
 async function Detail({ params }: Props) {
-  await requirePermission("payments.read");
+  const actor = await requirePermission("payments.read");
   const { id } = await params;
   if (!/^PAY-\d+$/.test(id)) notFound();
   const row = await getPaymentDetail(id);
@@ -46,8 +47,24 @@ async function Detail({ params }: Props) {
           <dt>Refund reason</dt><dd>{p.refundReason ?? "—"}</dd>
         </dl>
       </section>
-      <p className="wi-notice">Read-only: retry and refund are locked
-        until authentication and the controlled action engine are ready.</p>
+      <section className="wi-card">
+        <h2>Controlled actions</h2>
+        <p className="wi-muted">Each action opens a plan for review. No real payments.</p>
+        <div className="wi-intent-row">
+          <Link className="wi-link" href={{
+            pathname: "/intent", query: { prompt: "diagnose " + p.id },
+          }}>Diagnose</Link>
+          {can(actor.role, "payments.retry") && p.status === "failed" &&
+            p.failureCode === "gateway_timeout" && p.retryCount < 3 &&
+            <Link className="wi-link" href={{
+              pathname: "/intent", query: { prompt: "retry " + p.id },
+            }}>Prepare simulated retry</Link>}
+          {can(actor.role, "payments.refund") && p.status === "succeeded" &&
+            <Link className="wi-link" href={{
+              pathname: "/intent", query: { prompt: "refund " + p.id + " because " },
+            }}>Prepare full simulated refund</Link>}
+        </div>
+      </section>
     </>
   );
 }

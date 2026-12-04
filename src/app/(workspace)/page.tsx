@@ -31,6 +31,8 @@ async function OverviewData() {
       <div className="wi-card">
         <h2>Available workflows</h2>
         <div className="wi-actions">
+          <Link className="wi-button" href="/intent">Open Intent</Link>
+          <Link className="wi-link" href="/history">View my history</Link>
           <Link className="wi-link" href="/products">Browse products</Link>
           {can(actor.role, "payments.read") &&
             <Link className="wi-link" href="/payments?status=failed">
@@ -41,7 +43,7 @@ async function OverviewData() {
         </div>
       </div>
       <p className="wi-notice">
-        Manual mode: the AI intent engine arrives in later chunks.
+        Intent mode is ready: open Intent to describe, review and execute a workflow.
       </p>
     </>
   );

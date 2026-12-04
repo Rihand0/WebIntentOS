@@ -11,6 +11,8 @@ const navigation: {
   { title: "Products", url: "/products", permission: "products.read" },
   { title: "Orders", url: "/orders", permission: "orders.read" },
   { title: "Payments", url: "/payments", permission: "payments.read" },
+  { title: "Intent", url: "/intent", permission: "intent.use" },
+  { title: "History", url: "/history", permission: "history.read" },
   { title: "Reports", url: "/reports", permission: "reports.read" },
 ];
 

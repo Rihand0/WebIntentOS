@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 import "./dashboard.css";
 import "./auth.css";
+import "./intent.css";
 
 export const metadata: Metadata = {
   title: "WebIntentOS | Operations",
