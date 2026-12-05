@@ -1,7 +1,31 @@
+# Dependencies
 node_modules/
+
+# Next.js
 .next/
-data/
+out/
+next-env.d.ts
+
+# Environment variables
 .env
-*.db
-*.db-wal
+.env.*
+!.env.example
+
+# SQLite temporary files
 *.db-shm
+*.db-wal
+*.db-journal
+
+# TypeScript
+*.tsbuildinfo
+
+# Logs
+*.log
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
