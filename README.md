@@ -1,36 +1,45 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# WebIntentOS — Intent-Based Web Navigation
 
-## Getting Started
+WebIntentOS is a Payments and Orders admin dashboard where users type high-level objectives and the platform plans, validates, previews, executes, verifies, and audits the shortest valid workflow directly on live SQLite state and Next.js App Router views.
 
-First, run the development server:
+## Architecture
 
+`Intent -> Planner -> Validator -> Preview -> Executor -> Verifier -> Audit Log`
+
+- **Action Registry** (`src/lib/actions/registry.ts`): 11 typed actions (`search_payments`, `get_payment_detail`, `diagnose_payment_failure`, `retry_payment`, `refund_payment`, `search_orders`, `compare_products`, `generate_report`, `export_report_csv`, `navigate`, `apply_filter`), each with Zod schemas, RBAC roles, risk level, idempotency flag, `execute()`, and `verify()`.
+- **Planner & Fallback** (`src/lib/planner/`): Server-only Gemini API planner returning strict JSON `{ steps, clarification }`, supporting step output bindings (`{{step_1.reportId}}`). Falls back to a deterministic rule-based parser if `GEMINI_API_KEY` is missing or the LLM call fails.
+- **Validator**: Checks schema, step output references, and role permissions; retries Gemini once with the validation error before asking the user.
+- **Preview & Confirmation**: Displays planned steps, risk badges, and RBAC permission blocks prior to running. High-risk actions (`refund_payment`, `retry_payment`) require explicit confirmation.
+- **Executor & Verifier** (`src/lib/executor/runner.ts`): Runs steps sequentially via `fetch` SSE streaming, re-checks signed cookie permissions before every step, verifies post-step SQLite state, and pushes UI effects into Zustand.
+- **Failure Handling**: Safe idempotent actions retry transient errors up to 2 times; non-idempotent payment actions (`retry_payment`, `refund_payment`) never auto-retry. Includes a UI Failure Injection toggle (`Off`, `Transient`, `Hard`).
+- **Role Security**: Roles (`viewer`, `analyst`, `admin`) are stored in an HMAC-SHA256 signed HTTP-only cookie (`webintent_session`); request body roles are never trusted.
+- **Audit Log**: Append-only `audit_logs` SQLite table enforced with `BEFORE UPDATE` / `BEFORE DELETE` triggers and viewable on `/history`.
+
+## Setup
+
+1. Install dependencies:
+   ```bash
+   npm install
+   ```
+2. Configure environment variables:
+   ```bash
+   cp .env.example .env
+   ```
+   Set `GEMINI_API_KEY` and `GEMINI_MODEL` (optional — the rule-based fallback works out of the box without an API key) and `SESSION_SECRET`.
+3. Start the development server:
+   ```bash
+   npm run dev
+   ```
+4. Open [http://localhost:5000](http://localhost:5000).
+
+## Demo & Verification Scripts
+
+Run the demo walkthrough against the running server:
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm run demo
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Run the staged verification test suite:
+```bash
+node scripts/test-stages.mjs
+```

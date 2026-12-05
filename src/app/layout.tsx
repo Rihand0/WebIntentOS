@@ -1,21 +1,18 @@
-import type { Metadata } from "next";
-import type { ReactNode } from "react";
-import "./globals.css";
-import "./dashboard.css";
-import "./auth.css";
-import "./intent.css";
+import type { Metadata } from 'next';
+import './globals.css';
+import { AppShell } from '@/components/AppShell';
 
 export const metadata: Metadata = {
-  title: "WebIntentOS | Operations",
-  description: "Intent-driven operations workspace",
+  title: 'WebIntentOS — Intent-Based Payments & Orders Admin',
+  description: 'Intent-based workflow planner and executor over real SQLite state.',
 };
 
-export default function RootLayout({ children }: {
-  children: ReactNode;
-}) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body className="antialiased">
+        <AppShell>{children}</AppShell>
+      </body>
     </html>
   );
 }
