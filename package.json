@@ -9,9 +9,13 @@
     "lint": "tsc --noEmit",
     "test:stages": "node scripts/test-stages.mjs",
     "demo": "node scripts/demo.mjs",
-    "db:setup": "tsx scripts/db-setup.ts"
+    "db:setup": "tsx scripts/db-setup.ts",
+    "auth:setup": "tsx scripts/auth-setup.ts",
+    "auth:user": "tsx scripts/auth-user.ts",
+    "test:auth": "node scripts/test-auth.mjs"
   },
   "dependencies": {
+    "better-auth": "1.7.29",
     "lucide-react": "^0.475.0",
     "next": "^15.2.4",
     "pg": "^8.23.1",

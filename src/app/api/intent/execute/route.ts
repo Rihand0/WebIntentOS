@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from '@/lib/auth/session';
+import { getServerSession, unauthenticated, rejectCrossOrigin } from '@/lib/auth/session';
 import { executeWorkflowPlan } from '@/lib/executor/runner';
 import type { FailureInjectionMode, PlannedStep } from '@/lib/types';
 
 export async function POST(request: NextRequest) {
+  const initialSession = await getServerSession(request.headers);
+  if (!initialSession) return unauthenticated();
+  const rejected = rejectCrossOrigin(request);
+  if (rejected) return rejected;
   let body: {
     intent?: string;
     steps?: PlannedStep[];
@@ -22,14 +26,13 @@ export async function POST(request: NextRequest) {
   }
 
   const intent = body.intent?.trim() || 'Workflow execution';
-  const confirmedHighRisk = Boolean(body.confirmedHighRisk);
+  const confirmedHighRisk = body.confirmedHighRisk === true;
   const failureInjection: FailureInjectionMode =
     body.failureInjection === 'transient' || body.failureInjection === 'hard'
       ? body.failureInjection
       : 'none';
 
   // Read initial session before stream begins (never trust role from request body)
-  const initialSession = await getServerSession();
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream<Uint8Array>({
@@ -46,11 +49,11 @@ export async function POST(request: NextRequest) {
           confirmedHighRisk,
           failureInjection,
           getLatestSession: async () => {
-            try {
-              return await getServerSession();
-            } catch {
-              return initialSession;
+            const session = await getServerSession(request.headers);
+            if (!session || session.userId !== initialSession.userId) {
+              throw new Error('Session expired or revoked; sign in again.');
             }
+            return session;
           },
           callbacks: {
             onEvent: sendEvent,

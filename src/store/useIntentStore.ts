@@ -103,9 +103,9 @@ interface IntentStoreState {
 
 export const useIntentStore = create<IntentStoreState>((set, get) => ({
   session: {
-    userId: 'usr_analyst',
-    userName: 'Jordan Chen (Analyst)',
-    role: 'analyst' as Role,
+    userId: '',
+    userName: '',
+    role: 'viewer' as Role,
   },
   setSession: (session) => set({ session }),
 

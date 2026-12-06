@@ -16,7 +16,7 @@ import { IntentBar } from './IntentBar';
 import { WorkflowPanel } from './WorkflowPanel';
 import { RoleBadge } from './RoleBadge';
 import { useIntentStore } from '@/store/useIntentStore';
-import type { FailureInjectionMode, Role, SessionUser } from '@/lib/types';
+import type { FailureInjectionMode, SessionUser } from '@/lib/types';
 
 const NAV_ITEMS = [
   { href: '/products', label: 'Products', icon: Package },
@@ -26,35 +26,21 @@ const NAV_ITEMS = [
   { href: '/history', label: 'Action History', icon: History },
 ];
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({ children, session }: { children: React.ReactNode; session: SessionUser }) {
   const pathname = usePathname();
-  const { session, setSession, failureInjection, setFailureInjection } = useIntentStore();
+  const { setSession, failureInjection, setFailureInjection } = useIntentStore();
 
-  useEffect(() => {
-    fetch('/api/auth/session')
-      .then((res) => res.json())
-      .then((data: { session?: SessionUser }) => {
-        if (data.session) {
-          setSession(data.session);
-        }
-      })
-      .catch(() => {
-        // ignore initial fetch error
+  useEffect(() => { setSession(session); }, [session, setSession]);
+
+  async function logout() {
+    try {
+      const response = await fetch('/api/auth/sign-out', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
       });
-  }, [setSession]);
-
-  async function handleRoleChange(newRole: Role) {
-    const res = await fetch('/api/auth/session', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role: newRole }),
-    });
-    if (res.ok) {
-      const sessionRes = await fetch('/api/auth/session');
-      const data = (await sessionRes.json()) as { session?: SessionUser };
-      if (data.session) {
-        setSession(data.session);
-      }
+      if (!response.ok) throw new Error('Sign out failed');
+      window.location.replace('/login');
+    } catch {
+      window.alert('Could not sign out. Please retry.');
     }
   }
 
@@ -120,22 +106,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <div className="flex items-center gap-2 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs">
               <RoleBadge role={session.role} />
-              <select
-                aria-label="Demo role switcher"
-                value={session.role}
-                onChange={(e) => void handleRoleChange(e.target.value as Role)}
-                className="bg-transparent font-medium text-white focus:outline-none"
-              >
-                <option value="viewer" className="bg-slate-900">
-                  Viewer (Read-Only)
-                </option>
-                <option value="analyst" className="bg-slate-900">
-                  Analyst (Reports & CSV)
-                </option>
-                <option value="admin" className="bg-slate-900">
-                  Admin (Full Access)
-                </option>
-              </select>
+              <span className="max-w-40 truncate" title={session.userName}>{session.userName}</span>
+              <button type="button" onClick={() => void logout()} className="rounded px-2 py-1 hover:bg-slate-700">Sign out</button>
             </div>
           </div>
         </div>

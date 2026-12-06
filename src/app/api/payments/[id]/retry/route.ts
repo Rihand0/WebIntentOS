@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from '@/lib/auth/session';
+import { getServerSession, unauthenticated, rejectCrossOrigin } from '@/lib/auth/session';
 import { getDb } from '@/lib/db';
 import { appendAuditLog } from '@/lib/executor/audit';
 import type { Payment } from '@/lib/types';
@@ -9,6 +9,9 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   const session = await getServerSession();
+  if (!session) return unauthenticated();
+  const rejected = rejectCrossOrigin(_request);
+  if (rejected) return rejected;
   if (session.role !== 'admin') {
     return NextResponse.json(
       { error: `Permission denied: role '${session.role}' cannot retry payments (admin required).` },

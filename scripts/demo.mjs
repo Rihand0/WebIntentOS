@@ -6,14 +6,20 @@
  *   node scripts/demo.mjs (in terminal 2)
  */
 
-const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:5000';
+import 'dotenv/config';
+
+const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:3000';
 
 async function switchRole(role) {
-  const res = await fetch(`${BASE_URL}/api/auth/session`, {
+  const email = process.env['AUTH_TEST_' + role.toUpperCase() + '_EMAIL'];
+  const password = process.env['AUTH_TEST_' + role.toUpperCase() + '_PASSWORD'];
+  if (!email || !password) throw new Error('Configure test credentials for ' + role);
+  const res = await fetch(`${BASE_URL}/api/auth/sign-in/email`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ role }),
+    headers: { Origin: BASE_URL, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
   });
+  if (!res.ok) throw new Error('Login failed: ' + res.status);
   const cookie = res.headers.get('set-cookie')?.split(';')[0] ?? '';
   console.log(`\n[Session] Switched role -> ${role.toUpperCase()}`);
   return cookie;
@@ -23,7 +29,7 @@ async function planIntent(intent, cookie, uiContext = {}) {
   console.log(`\n[Intent] "${intent}"`);
   const res = await fetch(`${BASE_URL}/api/intent/plan`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    headers: { Origin: BASE_URL, 'Content-Type': 'application/json', Cookie: cookie },
     body: JSON.stringify({ intent, uiContext }),
   });
   const data = await res.json();
@@ -43,7 +49,7 @@ async function planIntent(intent, cookie, uiContext = {}) {
 async function executePlan(intent, steps, cookie, confirmedHighRisk = false, failureInjection = 'none') {
   const res = await fetch(`${BASE_URL}/api/intent/execute`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    headers: { Origin: BASE_URL, 'Content-Type': 'application/json', Cookie: cookie },
     body: JSON.stringify({ intent, steps, confirmedHighRisk, failureInjection }),
   });
   const reader = res.body.getReader();

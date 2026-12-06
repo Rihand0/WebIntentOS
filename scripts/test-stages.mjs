@@ -33,15 +33,18 @@ async function parseSse(response) {
   return events;
 }
 
-async function setRoleCookie(role) {
-  const res = await fetch(`${BASE_URL}/api/auth/session`, {
+async function signIn(role) {
+  const email = process.env['AUTH_TEST_' + role.toUpperCase() + '_EMAIL'];
+  const password = process.env['AUTH_TEST_' + role.toUpperCase() + '_PASSWORD'];
+  assert.ok(email && password, 'Configure test credentials for ' + role);
+  const res = await fetch(`${BASE_URL}/api/auth/sign-in/email`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ role }),
+    headers: { Origin: BASE_URL, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
   });
   assert.equal(res.status, 200);
   const setCookie = res.headers.get('set-cookie');
-  assert.ok(setCookie, 'Expected signed session Set-Cookie header');
+  assert.ok(setCookie, 'Expected session Set-Cookie header');
   return setCookie.split(';')[0];
 }
 
@@ -49,27 +52,28 @@ async function runTests() {
   console.log(`Running WebIntentOS stage verification against ${BASE_URL}...\n`);
 
   // Stage 1: Data & Pages
-  console.log('--- Stage 1: Data, Seed & Signed Session ---');
-  const productsRes = await fetch(`${BASE_URL}/api/products`);
+  assert.equal((await fetch(`${BASE_URL}/api/products`)).status, 401);
+  const viewerCookie = await signIn('viewer');
+  const analystCookie = await signIn('analyst');
+  const adminCookie = await signIn('admin');
+  console.log('--- Stage 1: Data, Seed & Authenticated Sessions ---');
+  const productsRes = await fetch(`${BASE_URL}/api/products`, { headers: { Cookie: viewerCookie } });
   assert.equal(productsRes.status, 200);
   const { products } = await productsRes.json();
   assert.ok(products.length >= 6, 'Expected >= 6 seeded products');
 
-  const paymentsRes = await fetch(`${BASE_URL}/api/payments`);
+  const paymentsRes = await fetch(`${BASE_URL}/api/payments`, { headers: { Cookie: viewerCookie } });
   const { payments } = await paymentsRes.json();
   assert.ok(payments.length >= 10, 'Expected >= 10 seeded payments');
   const pay1003 = payments.find((p) => p.id === 'PAY-1003');
   assert.equal(pay1003?.status, 'failed');
   assert.equal(pay1003?.failure_code, 'insufficient_funds');
 
-  const viewerCookie = await setRoleCookie('viewer');
-  const analystCookie = await setRoleCookie('analyst');
-  const adminCookie = await setRoleCookie('admin');
 
   // Verify request body role spoofing is ignored (viewer cannot refund even if body says role: admin)
   const spoofAttempt = await fetch(`${BASE_URL}/api/payments/PAY-1005/refund`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Cookie: viewerCookie },
+    headers: { Origin: BASE_URL, 'Content-Type': 'application/json', Cookie: viewerCookie },
     body: JSON.stringify({ role: 'admin', reason: 'spoof test' }),
   });
   assert.equal(spoofAttempt.status, 403, 'Viewer must be denied refund even with spoofed body role');
@@ -81,7 +85,7 @@ async function runTests() {
   // Intent 1: Compare these three products
   const plan1Res = await fetch(`${BASE_URL}/api/intent/plan`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Cookie: viewerCookie },
+    headers: { Origin: BASE_URL, 'Content-Type': 'application/json', Cookie: viewerCookie },
     body: JSON.stringify({
       intent: 'Compare these three products',
       uiContext: {
@@ -101,7 +105,7 @@ async function runTests() {
   // Intent 2: Find why payment PAY-1003 failed
   const plan2Res = await fetch(`${BASE_URL}/api/intent/plan`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Cookie: viewerCookie },
+    headers: { Origin: BASE_URL, 'Content-Type': 'application/json', Cookie: viewerCookie },
     body: JSON.stringify({ intent: 'Find why payment PAY-1003 failed' }),
   });
   const plan2 = await plan2Res.json();
@@ -111,7 +115,7 @@ async function runTests() {
   // Intent 3: Prepare a report using last month's data
   const plan3Res = await fetch(`${BASE_URL}/api/intent/plan`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Cookie: analystCookie },
+    headers: { Origin: BASE_URL, 'Content-Type': 'application/json', Cookie: analystCookie },
     body: JSON.stringify({ intent: "Prepare a report using last month's data" }),
   });
   const plan3 = await plan3Res.json();
@@ -122,7 +126,7 @@ async function runTests() {
   // Intent 4: Refund payment PAY-1005 (denied for viewer, high-risk confirmation for admin)
   const plan4ViewerRes = await fetch(`${BASE_URL}/api/intent/plan`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Cookie: viewerCookie },
+    headers: { Origin: BASE_URL, 'Content-Type': 'application/json', Cookie: viewerCookie },
     body: JSON.stringify({ intent: 'Refund payment PAY-1005' }),
   });
   const plan4Viewer = await plan4ViewerRes.json();
@@ -132,7 +136,7 @@ async function runTests() {
 
   const plan4AdminRes = await fetch(`${BASE_URL}/api/intent/plan`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    headers: { Origin: BASE_URL, 'Content-Type': 'application/json', Cookie: adminCookie },
     body: JSON.stringify({ intent: 'Refund payment PAY-1005' }),
   });
   const plan4Admin = await plan4AdminRes.json();
@@ -143,7 +147,7 @@ async function runTests() {
   // Intent 5: Ambiguous intent -> clarifying question
   const plan5Res = await fetch(`${BASE_URL}/api/intent/plan`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Cookie: analystCookie },
+    headers: { Origin: BASE_URL, 'Content-Type': 'application/json', Cookie: analystCookie },
     body: JSON.stringify({ intent: 'fix the payment' }),
   });
   const plan5 = await plan5Res.json();
@@ -156,7 +160,7 @@ async function runTests() {
   // Execute Intent 2 (diagnose PAY-1003)
   const exec2Res = await fetch(`${BASE_URL}/api/intent/execute`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Cookie: viewerCookie },
+    headers: { Origin: BASE_URL, 'Content-Type': 'application/json', Cookie: viewerCookie },
     body: JSON.stringify({
       intent: 'Find why payment PAY-1003 failed',
       steps: plan2.plan.steps,
@@ -172,7 +176,7 @@ async function runTests() {
   // Execute Intent 3 + chained export_report_csv using {{step_1.reportId}}
   const execChainRes = await fetch(`${BASE_URL}/api/intent/execute`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Cookie: analystCookie },
+    headers: { Origin: BASE_URL, 'Content-Type': 'application/json', Cookie: analystCookie },
     body: JSON.stringify({
       intent: "Prepare a report using last month's data and export CSV",
       steps: [
@@ -191,7 +195,7 @@ async function runTests() {
   const exec4Unconfirmed = await parseSse(
     await fetch(`${BASE_URL}/api/intent/execute`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      headers: { Origin: BASE_URL, 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({
         intent: 'Refund payment PAY-1005',
         steps: plan4Admin.plan.steps,
@@ -205,7 +209,7 @@ async function runTests() {
   const exec4Viewer = await parseSse(
     await fetch(`${BASE_URL}/api/intent/execute`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: viewerCookie },
+      headers: { Origin: BASE_URL, 'Content-Type': 'application/json', Cookie: viewerCookie },
       body: JSON.stringify({
         intent: 'Refund payment PAY-1005',
         steps: plan4Admin.plan.steps,
@@ -219,7 +223,7 @@ async function runTests() {
   const exec4Admin = await parseSse(
     await fetch(`${BASE_URL}/api/intent/execute`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      headers: { Origin: BASE_URL, 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({
         intent: 'Refund payment PAY-1005',
         steps: plan4Admin.plan.steps,
@@ -229,13 +233,13 @@ async function runTests() {
   );
   assert.ok(exec4Admin.some((e) => e.event === 'run:complete' && e.data.status === 'completed'));
 
-  const pay1005After = await (await fetch(`${BASE_URL}/api/payments/PAY-1005`)).json();
+  const pay1005After = await (await fetch(`${BASE_URL}/api/payments/PAY-1005`, { headers: { Cookie: viewerCookie } })).json();
   assert.equal(pay1005After.payment.status, 'refunded');
   console.log('Stage 4 passed.');
 
   // Stage 5: Audit Log & Append-Only Enforcement
   console.log('\n--- Stage 5: Audit Log & Immutability ---');
-  const historyRes = await fetch(`${BASE_URL}/api/history`);
+  const historyRes = await fetch(`${BASE_URL}/api/history`, { headers: { Cookie: viewerCookie } });
   const { logs } = await historyRes.json();
   assert.ok(logs.length >= 5, 'Expected audit log entries');
   const refundAudit = logs.find((l) => l.action === 'refund_payment' && l.status === 'success');
@@ -269,7 +273,7 @@ async function runTests() {
   const transientSafe = await parseSse(
     await fetch(`${BASE_URL}/api/intent/execute`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: viewerCookie },
+      headers: { Origin: BASE_URL, 'Content-Type': 'application/json', Cookie: viewerCookie },
       body: JSON.stringify({
         intent: 'Compare these three products',
         steps: plan1.plan.steps,
@@ -285,7 +289,7 @@ async function runTests() {
   const transientPayment = await parseSse(
     await fetch(`${BASE_URL}/api/intent/execute`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      headers: { Origin: BASE_URL, 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({
         intent: 'Retry payment PAY-1004',
         steps: [{ id: 'step_1', action: 'retry_payment', params: { paymentId: 'PAY-1004' } }],
@@ -305,7 +309,7 @@ async function runTests() {
   const hardFailure = await parseSse(
     await fetch(`${BASE_URL}/api/intent/execute`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: viewerCookie },
+      headers: { Origin: BASE_URL, 'Content-Type': 'application/json', Cookie: viewerCookie },
       body: JSON.stringify({
         intent: 'Find why payment PAY-1003 failed',
         steps: plan2.plan.steps,

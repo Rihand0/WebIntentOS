@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from '@/lib/auth/session';
+import { getServerSession, unauthenticated, rejectCrossOrigin } from '@/lib/auth/session';
 import { planWithFallback } from '@/lib/planner/fallback';
 import { callGeminiPlanner, isGeminiConfigured } from '@/lib/planner/gemini';
 import { attachPermissions, validatePlanStructure } from '@/lib/planner/validator';
@@ -7,6 +7,9 @@ import type { PlannerPlan, UIContext } from '@/lib/types';
 
 export async function POST(request: NextRequest) {
   const session = await getServerSession();
+  if (!session) return unauthenticated();
+  const rejected = rejectCrossOrigin(request);
+  if (rejected) return rejected;
 
   let body: {
     intent?: string;

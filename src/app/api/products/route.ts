@@ -1,8 +1,10 @@
+import { getServerSession, unauthenticated } from '@/lib/auth/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import type { Product } from '@/lib/types';
 
 export async function GET(request: NextRequest) {
+  if (!(await getServerSession())) return unauthenticated();
   const db = getDb();
   const { searchParams } = new URL(request.url);
   const query = searchParams.get('q')?.trim().toLowerCase() || '';

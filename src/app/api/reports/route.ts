@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from '@/lib/auth/session';
+import { getServerSession, unauthenticated, rejectCrossOrigin } from '@/lib/auth/session';
 import { getDb } from '@/lib/db';
 import { generateAndSaveReport, type ReportPeriod } from '@/lib/reports/generator';
 import type { ReportRecord } from '@/lib/types';
 
 export async function GET() {
+  if (!(await getServerSession())) return unauthenticated();
   const db = getDb();
   const reports = await db.all('SELECT * FROM reports ORDER BY created_at DESC LIMIT 25') as ReportRecord[];
   return NextResponse.json({ reports });
@@ -12,6 +13,9 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   const session = await getServerSession();
+  if (!session) return unauthenticated();
+  const rejected = rejectCrossOrigin(request);
+  if (rejected) return rejected;
   if (session.role !== 'analyst' && session.role !== 'admin') {
     return NextResponse.json(
       { error: `Permission denied: role '${session.role}' cannot generate reports (analyst or admin required).` },

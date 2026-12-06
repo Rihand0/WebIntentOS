@@ -76,7 +76,11 @@ export function createPool(connectionString: string): Pool {
   return pool;
 }
 
-export function getDb(): Db {
+export function getPool(): Pool {
   globalThis.__webintentPgPool ??= createPool(process.env.DATABASE_URL ?? '');
-  return new Db(globalThis.__webintentPgPool);
+  return globalThis.__webintentPgPool;
+}
+
+export function getDb(): Db {
+  return new Db(getPool());
 }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from '@/lib/auth/session';
+import { getServerSession, unauthenticated, rejectCrossOrigin } from '@/lib/auth/session';
 import { getDb } from '@/lib/db';
 import { buildReportCsv } from '@/lib/reports/generator';
 import type { ReportRecord } from '@/lib/types';
@@ -9,6 +9,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   const session = await getServerSession();
+  if (!session) return unauthenticated();
   if (session.role !== 'analyst' && session.role !== 'admin') {
     return NextResponse.json(
       { error: `Permission denied: role '${session.role}' cannot export CSV (analyst or admin required).` },

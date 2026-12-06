@@ -1,3 +1,4 @@
+import { getServerSession, unauthenticated } from '@/lib/auth/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import type { Order, Payment } from '@/lib/types';
@@ -6,6 +7,7 @@ export async function GET(
   _request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  if (!(await getServerSession())) return unauthenticated();
   const { id } = await context.params;
   const db = getDb();
   const payment = await db.one('SELECT * FROM payments WHERE UPPER(id) = UPPER($1)', [id]) as Payment | undefined;
