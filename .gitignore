@@ -31,3 +31,9 @@ Thumbs.db
 # IDE
 .vscode/
 .idea/
+
+#patch
+# Migration patches
+*.patch
+
+*.tsbuildinfo
