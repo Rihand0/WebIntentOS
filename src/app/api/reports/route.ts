@@ -6,9 +6,7 @@ import type { ReportRecord } from '@/lib/types';
 
 export async function GET() {
   const db = getDb();
-  const reports = db
-    .prepare('SELECT * FROM reports ORDER BY created_at DESC LIMIT 25')
-    .all() as ReportRecord[];
+  const reports = await db.all('SELECT * FROM reports ORDER BY created_at DESC LIMIT 25') as ReportRecord[];
   return NextResponse.json({ reports });
 }
 
@@ -34,6 +32,6 @@ export async function POST(request: NextRequest) {
     : 'last_month';
   const reportType = body.reportType === 'failure_audit' ? 'failure_audit' : 'payments_summary';
 
-  const report = generateAndSaveReport(period, reportType, session.userName);
+  const report = await generateAndSaveReport(period, reportType, session.userName);
   return NextResponse.json({ report }, { status: 201 });
 }

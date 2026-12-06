@@ -10,6 +10,8 @@ next-env.d.ts
 .env
 .env.*
 !.env.example
+.env.local
+sqlite-export.json
 
 # SQLite temporary files
 *.db-shm

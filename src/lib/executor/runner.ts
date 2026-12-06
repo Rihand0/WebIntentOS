@@ -89,7 +89,7 @@ export async function executeWorkflowPlan(params: {
   if (hasHighRisk && !params.confirmedHighRisk) {
     const errMsg = 'High-risk action requires explicit user confirmation before execution.';
     const session = await params.getLatestSession();
-    appendAuditLog({
+    await appendAuditLog({
       runId,
       userName: session.userName,
       role: session.role,
@@ -119,7 +119,7 @@ export async function executeWorkflowPlan(params: {
 
     if (!actionDef) {
       const errMsg = `Action '${step.action}' is not registered.`;
-      appendAuditLog({
+      await appendAuditLog({
         runId,
         userName: session.userName,
         role: session.role,
@@ -141,7 +141,7 @@ export async function executeWorkflowPlan(params: {
       const errMsg = `Permission denied for role '${session.role}' on action '${step.action}' (requires: ${actionDef.allowedRoles.join(
         ', '
       )}).`;
-      appendAuditLog({
+      await appendAuditLog({
         runId,
         userName: session.userName,
         role: session.role,
@@ -164,7 +164,7 @@ export async function executeWorkflowPlan(params: {
       resolvedParams = actionDef.paramsSchema.parse(rawResolved) as Record<string, unknown>;
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : 'Parameter resolution/validation failed';
-      appendAuditLog({
+      await appendAuditLog({
         runId,
         userName: session.userName,
         role: session.role,
@@ -222,7 +222,7 @@ export async function executeWorkflowPlan(params: {
 
         outputsByStepId[step.id] = execResult.data;
 
-        appendAuditLog({
+        await appendAuditLog({
           runId,
           userName: session.userName,
           role: session.role,
@@ -257,7 +257,7 @@ export async function executeWorkflowPlan(params: {
         lastStepError = errMsg;
 
         if (isTransient && actionDef.idempotent && attempt <= maxRetries) {
-          appendAuditLog({
+          await appendAuditLog({
             runId,
             userName: session.userName,
             role: session.role,
@@ -284,7 +284,7 @@ export async function executeWorkflowPlan(params: {
             : errMsg;
         lastStepError = nonRetryNote;
 
-        appendAuditLog({
+        await appendAuditLog({
           runId,
           userName: session.userName,
           role: session.role,

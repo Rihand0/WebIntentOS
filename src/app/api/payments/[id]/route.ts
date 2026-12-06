@@ -8,22 +8,16 @@ export async function GET(
 ) {
   const { id } = await context.params;
   const db = getDb();
-  const payment = db
-    .prepare('SELECT * FROM payments WHERE UPPER(id) = UPPER(?)')
-    .get(id) as Payment | undefined;
+  const payment = await db.one('SELECT * FROM payments WHERE UPPER(id) = UPPER($1)', [id]) as Payment | undefined;
 
   if (!payment) {
     return NextResponse.json({ error: `Payment ${id} not found` }, { status: 404 });
   }
 
-  const order = db
-    .prepare(
-      `SELECT o.*, p.name as product_name
+  const order = await db.one(`SELECT o.*, p.name as product_name
        FROM orders o
        LEFT JOIN products p ON p.id = o.product_id
-       WHERE o.id = ?`
-    )
-    .get(payment.order_id) as Order | undefined;
+       WHERE o.id = $1`, [payment.order_id]) as Order | undefined;
 
   return NextResponse.json({ payment, order: order ?? null });
 }

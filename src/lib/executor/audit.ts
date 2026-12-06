@@ -1,4 +1,4 @@
-import { getDb } from '@/lib/db';
+import { getDb, type Db } from '@/lib/db';
 import type { AuditLogEntry, PlannedStep, Role } from '@/lib/types';
 
 export interface AppendAuditInput {
@@ -16,9 +16,8 @@ export interface AppendAuditInput {
   afterState?: unknown;
 }
 
-export function appendAuditLog(input: AppendAuditInput): number {
-  const db = getDb();
-  const stmt = db.prepare(`
+export async function appendAuditLog(input: AppendAuditInput, db: Db = getDb()): Promise<number> {
+  const sql = `
     INSERT INTO audit_logs (
       run_id, timestamp, user_name, role, intent, plan_json, step_id,
       action, params_json, status, error, before_state_json, after_state_json
@@ -26,9 +25,10 @@ export function appendAuditLog(input: AppendAuditInput): number {
       @run_id, @timestamp, @user_name, @role, @intent, @plan_json, @step_id,
       @action, @params_json, @status, @error, @before_state_json, @after_state_json
     )
-  `);
+  RETURNING id
+  `;
 
-  const result = stmt.run({
+  const result = await db.one(sql, {
     run_id: input.runId,
     timestamp: new Date().toISOString(),
     user_name: input.userName,
@@ -44,15 +44,15 @@ export function appendAuditLog(input: AppendAuditInput): number {
     after_state_json: input.afterState !== undefined ? JSON.stringify(input.afterState) : null,
   });
 
-  return Number(result.lastInsertRowid);
+  return Number(result!.id);
 }
 
-export function listAuditLogs(filters?: {
+export async function listAuditLogs(filters?: {
   status?: string;
   action?: string;
   runId?: string;
   limit?: number;
-}): AuditLogEntry[] {
+}): Promise<AuditLogEntry[]> {
   const db = getDb();
   const conditions: string[] = [];
   const params: Record<string, string | number> = {};
@@ -74,7 +74,5 @@ export function listAuditLogs(filters?: {
   const limit = filters?.limit ?? 200;
   params.limit = limit;
 
-  return db
-    .prepare(`SELECT * FROM audit_logs ${where} ORDER BY id DESC LIMIT @limit`)
-    .all(params) as AuditLogEntry[];
+  return await db.all(`SELECT * FROM audit_logs ${where} ORDER BY id DESC LIMIT @limit`, params) as AuditLogEntry[];
 }

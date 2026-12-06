@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import Database from 'better-sqlite3';
-import path from 'node:path';
+import 'dotenv/config';
+import pg from 'pg';
 
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:3099';
 
@@ -215,7 +215,7 @@ async function runTests() {
   );
   assert.ok(exec4Viewer.some((e) => e.event === 'step:blocked'));
 
-  // Execute Intent 4 as admin with confirmation -> succeeds and updates SQLite
+  // Execute Intent 4 as admin with confirmation -> succeeds and updates PostgreSQL
   const exec4Admin = await parseSse(
     await fetch(`${BASE_URL}/api/intent/execute`, {
       method: 'POST',
@@ -243,15 +243,24 @@ async function runTests() {
   assert.ok(refundAudit.before_state_json?.includes('succeeded'));
   assert.ok(refundAudit.after_state_json?.includes('refunded'));
 
-  const dbPath = process.env.DATABASE_PATH || path.resolve(process.cwd(), 'data', 'webintent.db');
-  const db = new Database(dbPath);
-  assert.throws(() => {
-    db.prepare("UPDATE audit_logs SET status = 'tampered' WHERE id = ?").run(refundAudit.id);
-  }, /append-only/);
-  assert.throws(() => {
-    db.prepare('DELETE FROM audit_logs WHERE id = ?').run(refundAudit.id);
-  }, /append-only/);
-  db.close();
+  assert.ok(process.env.DATABASE_URL, 'DATABASE_URL must point to a disposable test database');
+  const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  async function assertAppendOnly(sql, values = []) {
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      await assert.rejects(client.query(sql, values), /append-only/);
+    } finally {
+      try { await client.query('ROLLBACK'); } finally { client.release(); }
+    }
+  }
+  try {
+    await assertAppendOnly("UPDATE audit_logs SET status = 'tampered' WHERE id = $1", [refundAudit.id]);
+    await assertAppendOnly('DELETE FROM audit_logs WHERE id = $1', [refundAudit.id]);
+    await assertAppendOnly('TRUNCATE audit_logs');
+  } finally {
+    await db.end();
+  }
   console.log('Stage 5 passed.');
 
   // Stage 6: Failure Handling & No Blind Payment Retries

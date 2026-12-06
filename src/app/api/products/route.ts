@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
   }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-  let products = db.prepare(`SELECT * FROM products ${where} ORDER BY id ASC`).all(params) as Product[];
+  let products = await db.all(`SELECT * FROM products ${where} ORDER BY id ASC`, params) as Product[];
 
   if (idsParam) {
     const idSet = new Set(idsParam.split(',').map((s) => s.trim().toUpperCase()));

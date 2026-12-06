@@ -28,9 +28,7 @@ export async function GET(request: NextRequest) {
   }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-  const payments = db
-    .prepare(`SELECT * FROM payments ${where} ORDER BY created_at DESC`)
-    .all(params) as Payment[];
+  const payments = await db.all(`SELECT * FROM payments ${where} ORDER BY created_at DESC`, params) as Payment[];
 
   return NextResponse.json({ payments });
 }

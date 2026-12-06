@@ -1,151 +1,82 @@
-import Database from 'better-sqlite3';
-import fs from 'node:fs';
-import path from 'node:path';
-import { seedDatabase } from './seed';
+import { Pool, type PoolClient, type QueryResultRow } from 'pg';
+
+type Bindings = readonly unknown[] | object;
+
+// Named parameters are only used in SQL templates authored in the application.
+// All values are passed separately to PostgreSQL, never interpolated into SQL.
+export function bindSql(sql: string, params: Bindings = []): [string, unknown[]] {
+  if (Array.isArray(params)) return [sql, [...params]];
+  const values: unknown[] = [];
+  const slots = new Map<string, number>();
+  const record = params as Record<string, unknown>;
+  const text = sql.replace(/@([a-zA-Z_][a-zA-Z_0-9]*)/g, (_, name: string) => {
+    if (!Object.prototype.hasOwnProperty.call(record, name)) {
+      throw new Error('Missing SQL parameter: ' + name);
+    }
+    if (!slots.has(name)) {
+      values.push(record[name]);
+      slots.set(name, values.length);
+    }
+    return '$' + slots.get(name);
+  });
+  return [text, values];
+}
+
+export class Db {
+  constructor(private readonly connection: Pool | PoolClient) {}
+
+  async all<T = QueryResultRow>(sql: string, params?: Bindings): Promise<T[]> {
+    const [text, values] = bindSql(sql, params);
+    const result = await this.connection.query(text, values);
+    return result.rows as T[];
+  }
+
+  async one<T = QueryResultRow>(sql: string, params?: Bindings): Promise<T | undefined> {
+    return (await this.all<T>(sql, params))[0];
+  }
+
+  async run(sql: string, params?: Bindings): Promise<void> {
+    const [text, values] = bindSql(sql, params);
+    await this.connection.query(text, values);
+  }
+
+  async transaction<T>(fn: (db: Db) => Promise<T>): Promise<T> {
+    if (!(this.connection instanceof Pool)) {
+      throw new Error('Nested transactions are not supported');
+    }
+    const client = await this.connection.connect();
+    let discard = false;
+    try {
+      await client.query('BEGIN');
+      const result = await fn(new Db(client));
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      try { await client.query('ROLLBACK'); } catch { discard = true; }
+      throw error;
+    } finally {
+      client.release(discard);
+    }
+  }
+}
 
 declare global {
-  // eslint-disable-next-line no-var
-  var __webintentDb: Database.Database | undefined;
+  var __webintentPgPool: Pool | undefined;
 }
 
-function resolveDbPath(): string {
-  const configured = process.env.DATABASE_PATH;
-  if (configured && configured.trim().length > 0) {
-    return path.isAbsolute(configured)
-      ? configured
-      : path.resolve(process.cwd(), configured);
-  }
-  return path.resolve(process.cwd(), 'data', 'webintent.db');
+export function createPool(connectionString: string): Pool {
+  if (!connectionString) throw new Error('DATABASE_URL is not configured');
+  const pool = new Pool({
+    connectionString,
+    max: 5,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 20_000,
+  });
+  pool.on('error', () => console.error('Unexpected idle PostgreSQL connection error'));
+  return pool;
 }
 
-function initSchema(db: Database.Database): void {
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA foreign_keys = ON;
-
-    CREATE TABLE IF NOT EXISTS products (
-      id TEXT PRIMARY KEY,
-      sku TEXT NOT NULL UNIQUE,
-      name TEXT NOT NULL,
-      category TEXT NOT NULL,
-      price_cents INTEGER NOT NULL,
-      fee_rate_bps INTEGER NOT NULL,
-      settlement_hours INTEGER NOT NULL,
-      uptime_sla TEXT NOT NULL,
-      supported_currencies TEXT NOT NULL,
-      fraud_protection_tier TEXT NOT NULL,
-      stock_status TEXT NOT NULL,
-      description TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS orders (
-      id TEXT PRIMARY KEY,
-      customer_name TEXT NOT NULL,
-      customer_email TEXT NOT NULL,
-      product_id TEXT NOT NULL,
-      quantity INTEGER NOT NULL,
-      total_cents INTEGER NOT NULL,
-      status TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      FOREIGN KEY (product_id) REFERENCES products(id)
-    );
-
-    CREATE TABLE IF NOT EXISTS payments (
-      id TEXT PRIMARY KEY,
-      order_id TEXT NOT NULL,
-      customer_name TEXT NOT NULL,
-      amount_cents INTEGER NOT NULL,
-      currency TEXT NOT NULL,
-      method TEXT NOT NULL,
-      card_last4 TEXT NOT NULL,
-      status TEXT NOT NULL,
-      failure_code TEXT,
-      failure_reason TEXT,
-      failure_diagnosis TEXT,
-      gateway_txn_id TEXT NOT NULL,
-      retry_count INTEGER NOT NULL DEFAULT 0,
-      refunded_at TEXT,
-      refund_reason TEXT,
-      created_at TEXT NOT NULL,
-      FOREIGN KEY (order_id) REFERENCES orders(id)
-    );
-
-    CREATE TABLE IF NOT EXISTS reports (
-      id TEXT PRIMARY KEY,
-      title TEXT NOT NULL,
-      period TEXT NOT NULL,
-      report_type TEXT NOT NULL,
-      total_orders INTEGER NOT NULL,
-      total_revenue_cents INTEGER NOT NULL,
-      succeeded_payments INTEGER NOT NULL,
-      failed_payments INTEGER NOT NULL,
-      refunded_payments INTEGER NOT NULL,
-      summary_json TEXT NOT NULL,
-      created_by TEXT NOT NULL,
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS audit_logs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      run_id TEXT NOT NULL,
-      timestamp TEXT NOT NULL,
-      user_name TEXT NOT NULL,
-      role TEXT NOT NULL,
-      intent TEXT NOT NULL,
-      plan_json TEXT NOT NULL,
-      step_id TEXT NOT NULL,
-      action TEXT NOT NULL,
-      params_json TEXT NOT NULL,
-      status TEXT NOT NULL,
-      error TEXT,
-      before_state_json TEXT,
-      after_state_json TEXT
-    );
-
-    CREATE TRIGGER IF NOT EXISTS prevent_audit_update
-    BEFORE UPDATE ON audit_logs
-    BEGIN
-      SELECT RAISE(ABORT, 'audit_logs is append-only');
-    END;
-
-    CREATE TRIGGER IF NOT EXISTS prevent_audit_delete
-    BEFORE DELETE ON audit_logs
-    BEGIN
-      SELECT RAISE(ABORT, 'audit_logs is append-only');
-    END;
-  `);
-}
-
-export function getDb(): Database.Database {
-  if (globalThis.__webintentDb) {
-    return globalThis.__webintentDb;
-  }
-
-  const dbPath = resolveDbPath();
-  if (dbPath !== ':memory:') {
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  }
-
-  const db = new Database(dbPath);
-  initSchema(db);
-  seedDatabase(db);
-
-  globalThis.__webintentDb = db;
-  return db;
-}
-
-export function resetDbForTests(dbPath = ':memory:'): Database.Database {
-  if (globalThis.__webintentDb) {
-    try {
-      globalThis.__webintentDb.close();
-    } catch {
-      // ignore
-    }
-    globalThis.__webintentDb = undefined;
-  }
-  const db = new Database(dbPath);
-  initSchema(db);
-  seedDatabase(db);
-  globalThis.__webintentDb = db;
-  return db;
+export function getDb(): Db {
+  globalThis.__webintentPgPool ??= createPool(process.env.DATABASE_URL ?? '');
+  return new Db(globalThis.__webintentPgPool);
 }

@@ -18,7 +18,7 @@ export async function GET(
 
   const { id } = await context.params;
   const db = getDb();
-  const report = db.prepare('SELECT * FROM reports WHERE id = ?').get(id) as ReportRecord | undefined;
+  const report = await db.one('SELECT * FROM reports WHERE id = $1', [id]) as ReportRecord | undefined;
 
   if (!report) {
     return NextResponse.json({ error: `Report ${id} not found` }, { status: 404 });

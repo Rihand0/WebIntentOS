@@ -7,6 +7,6 @@ export async function GET(request: NextRequest) {
   const action = searchParams.get('action') || undefined;
   const runId = searchParams.get('runId') || undefined;
 
-  const logs = listAuditLogs({ status, action, runId, limit: 200 });
+  const logs = await listAuditLogs({ status, action, runId, limit: 200 });
   return NextResponse.json({ logs });
 }

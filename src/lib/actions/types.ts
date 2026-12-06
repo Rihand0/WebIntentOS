@@ -1,9 +1,9 @@
-import type Database from 'better-sqlite3';
+import type { Db } from '@/lib/db';
 import type { z } from 'zod';
 import type { RiskLevel, Role, SessionUser, UIEffect } from '@/lib/types';
 
 export interface ActionExecutionContext {
-  db: Database.Database;
+  db: Db;
   session: SessionUser;
   runId: string;
 }

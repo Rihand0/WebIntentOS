@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { buildReportCsv, generateAndSaveReport } from '@/lib/reports/generator';
 import type { Order, Payment, Product, ReportRecord } from '@/lib/types';
-import type { ActionDefinition } from './types';
+import type { ActionDefinition, ActionExecutionResult } from './types';
 
 const searchPaymentsAction: ActionDefinition<{
   query?: string;
@@ -18,7 +18,7 @@ const searchPaymentsAction: ActionDefinition<{
   allowedRoles: ['viewer', 'analyst', 'admin'],
   riskLevel: 'low',
   idempotent: true,
-  execute(params, { db }) {
+  async execute(params, { db }) {
     const conditions: string[] = [];
     const bind: Record<string, string> = {};
     if (params.query) {
@@ -37,9 +37,7 @@ const searchPaymentsAction: ActionDefinition<{
     }
 
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    const payments = db
-      .prepare(`SELECT * FROM payments ${where} ORDER BY created_at DESC`)
-      .all(bind) as Payment[];
+    const payments = await db.all(`SELECT * FROM payments ${where} ORDER BY created_at DESC`, bind) as Payment[];
 
     return {
       data: {
@@ -66,11 +64,11 @@ const searchPaymentsAction: ActionDefinition<{
       afterState: { matchedCount: payments.length, paymentIds: payments.map((p) => p.id) },
     };
   },
-  verify(_params, result) {
+  async verify(_params, result) {
     const count = Number(result.data.count ?? -1);
     return {
       ok: count >= 0,
-      message: `Verified ${count} payment records returned from SQLite.`,
+      message: `Verified ${count} payment records returned from PostgreSQL.`,
     };
   },
 };
@@ -84,18 +82,14 @@ const getPaymentDetailAction: ActionDefinition<{ paymentId: string }> = {
   allowedRoles: ['viewer', 'analyst', 'admin'],
   riskLevel: 'low',
   idempotent: true,
-  execute(params, { db }) {
-    const payment = db
-      .prepare('SELECT * FROM payments WHERE UPPER(id) = UPPER(?)')
-      .get(params.paymentId) as Payment | undefined;
+  async execute(params, { db }) {
+    const payment = await db.one('SELECT * FROM payments WHERE UPPER(id) = UPPER($1)', [params.paymentId]) as Payment | undefined;
 
     if (!payment) {
       throw new Error(`Payment ${params.paymentId} not found.`);
     }
 
-    const order = db
-      .prepare('SELECT * FROM orders WHERE id = ?')
-      .get(payment.order_id) as Order | undefined;
+    const order = await db.one('SELECT * FROM orders WHERE id = $1', [payment.order_id]) as Order | undefined;
 
     return {
       data: {
@@ -113,16 +107,14 @@ const getPaymentDetailAction: ActionDefinition<{ paymentId: string }> = {
       afterState: { paymentId: payment.id, status: payment.status },
     };
   },
-  verify(params, result, { db }) {
-    const row = db
-      .prepare('SELECT id, status FROM payments WHERE UPPER(id) = UPPER(?)')
-      .get(params.paymentId) as { id: string; status: string } | undefined;
+  async verify(params, result, { db }) {
+    const row = await db.one('SELECT id, status FROM payments WHERE UPPER(id) = UPPER($1)', [params.paymentId]) as { id: string; status: string } | undefined;
     if (!row) {
       return { ok: false, message: `Payment ${params.paymentId} missing in database.` };
     }
     return {
       ok: row.id === result.data.paymentId,
-      message: `Confirmed payment ${row.id} (status: ${row.status}) in SQLite.`,
+      message: `Confirmed payment ${row.id} (status: ${row.status}) in PostgreSQL.`,
     };
   },
 };
@@ -137,10 +129,8 @@ const diagnosePaymentFailureAction: ActionDefinition<{ paymentId: string }> = {
   allowedRoles: ['viewer', 'analyst', 'admin'],
   riskLevel: 'low',
   idempotent: true,
-  execute(params, { db }) {
-    const payment = db
-      .prepare('SELECT * FROM payments WHERE UPPER(id) = UPPER(?)')
-      .get(params.paymentId) as Payment | undefined;
+  async execute(params, { db }) {
+    const payment = await db.one('SELECT * FROM payments WHERE UPPER(id) = UPPER($1)', [params.paymentId]) as Payment | undefined;
 
     if (!payment) {
       throw new Error(`Payment ${params.paymentId} not found.`);
@@ -212,10 +202,8 @@ const diagnosePaymentFailureAction: ActionDefinition<{ paymentId: string }> = {
       },
     };
   },
-  verify(params, result, { db }) {
-    const row = db
-      .prepare('SELECT id, failure_code FROM payments WHERE UPPER(id) = UPPER(?)')
-      .get(params.paymentId) as { id: string; failure_code: string | null } | undefined;
+  async verify(params, result, { db }) {
+    const row = await db.one('SELECT id, failure_code FROM payments WHERE UPPER(id) = UPPER($1)', [params.paymentId]) as { id: string; failure_code: string | null } | undefined;
     const hasDiag = typeof result.data.diagnosis === 'string' && result.data.diagnosis.length > 0;
     return {
       ok: Boolean(row && hasDiag),
@@ -235,77 +223,71 @@ const retryPaymentAction: ActionDefinition<{ paymentId: string }> = {
   allowedRoles: ['admin'],
   riskLevel: 'high',
   idempotent: false,
-  execute(params, { db }) {
-    const payment = db
-      .prepare('SELECT * FROM payments WHERE UPPER(id) = UPPER(?)')
-      .get(params.paymentId) as Payment | undefined;
+  async execute(params, { db }) {
+    const outcome = await db.transaction<ActionExecutionResult | Error>(async (db) => {
+      const payment = await db.one('SELECT * FROM payments WHERE UPPER(id) = UPPER($1) FOR UPDATE', [params.paymentId]) as Payment | undefined;
 
-    if (!payment) {
-      throw new Error(`Payment ${params.paymentId} not found.`);
-    }
-    if (payment.status !== 'failed') {
-      throw new Error(`Cannot retry payment ${payment.id}: status is '${payment.status}'.`);
-    }
+      if (!payment) {
+        throw new Error(`Payment ${params.paymentId} not found.`);
+      }
+      if (payment.status !== 'failed') {
+        throw new Error(`Cannot retry payment ${payment.id}: status is '${payment.status}'.`);
+      }
 
-    const beforeState = {
-      status: payment.status,
-      retry_count: payment.retry_count,
-      failure_code: payment.failure_code,
-    };
+      const beforeState = {
+        status: payment.status,
+        retry_count: payment.retry_count,
+        failure_code: payment.failure_code,
+      };
 
-    const nonRetryableCodes = new Set(['expired_card', 'invalid_cvc', 'fraud_suspected']);
-    const willSucceed = !payment.failure_code || !nonRetryableCodes.has(payment.failure_code);
-    const newStatus = willSucceed ? 'succeeded' : 'failed';
-    const newRetryCount = payment.retry_count + 1;
+      const nonRetryableCodes = new Set(['expired_card', 'invalid_cvc', 'fraud_suspected']);
+      const willSucceed = !payment.failure_code || !nonRetryableCodes.has(payment.failure_code);
+      const newStatus = willSucceed ? 'succeeded' : 'failed';
+      const newRetryCount = payment.retry_count + 1;
 
-    db.transaction(() => {
-      db.prepare(
-        `UPDATE payments
-         SET status = ?, retry_count = ?, failure_code = ?, failure_reason = ?
-         WHERE id = ?`
-      ).run(
-        newStatus,
+      await db.run(`UPDATE payments
+         SET status = $1, retry_count = $2, failure_code = $3, failure_reason = $4
+         WHERE id = $5`, [newStatus,
         newRetryCount,
         willSucceed ? null : payment.failure_code,
         willSucceed ? null : payment.failure_reason,
-        payment.id
-      );
+        payment.id]);
 
       if (willSucceed) {
-        db.prepare(`UPDATE orders SET status = 'paid' WHERE id = ?`).run(payment.order_id);
+        await db.run(`UPDATE orders SET status = 'paid' WHERE id = $1`, [payment.order_id]);
       }
-    })();
 
-    if (!willSucceed) {
-      throw new Error(
-        `Gateway declined retry for ${payment.id} (${payment.failure_code}). Customer action required.`
-      );
-    }
+      if (!willSucceed) {
+        return new Error(
+          `Gateway declined retry for ${payment.id} (${payment.failure_code}). Customer action required.`
+        );
+      }
 
-    const updated = db.prepare('SELECT * FROM payments WHERE id = ?').get(payment.id) as Payment;
+      const updated = await db.one('SELECT * FROM payments WHERE id = $1', [payment.id]) as Payment;
 
-    return {
-      data: {
-        paymentId: updated.id,
-        status: updated.status,
-        retryCount: updated.retry_count,
-      },
-      uiEffects: [
-        { type: 'refresh_data', payload: {} },
-        { type: 'navigate', payload: { route: `/payments/${updated.id}` } },
-      ],
-      beforeState,
-      afterState: {
-        status: updated.status,
-        retry_count: updated.retry_count,
-        failure_code: updated.failure_code,
-      },
-    };
+      return {
+        data: {
+          paymentId: updated.id,
+          status: updated.status,
+          retryCount: updated.retry_count,
+        },
+        uiEffects: [
+          { type: 'refresh_data', payload: {} },
+          { type: 'navigate', payload: { route: `/payments/${updated.id}` } },
+        ],
+        beforeState,
+        afterState: {
+          status: updated.status,
+          retry_count: updated.retry_count,
+          failure_code: updated.failure_code,
+        },
+      };
+    });
+    if (outcome instanceof Error) throw outcome;
+    return outcome;
   },
-  verify(params, _result, { db }) {
-    const row = db
-      .prepare('SELECT id, status, retry_count FROM payments WHERE UPPER(id) = UPPER(?)')
-      .get(params.paymentId) as { id: string; status: string; retry_count: number } | undefined;
+  async verify(params, _result, { db }) {
+    const row = await db.one('SELECT id, status, retry_count FROM payments WHERE UPPER(id) = UPPER($1)', [params.paymentId]) as { id: string; status: string; retry_count: number } | undefined;
     const ok = Boolean(row && row.status === 'succeeded' && row.retry_count >= 1);
     return {
       ok,
@@ -326,64 +308,60 @@ const refundPaymentAction: ActionDefinition<{ paymentId: string; reason?: string
   allowedRoles: ['admin'],
   riskLevel: 'high',
   idempotent: false,
-  execute(params, { db }) {
-    const payment = db
-      .prepare('SELECT * FROM payments WHERE UPPER(id) = UPPER(?)')
-      .get(params.paymentId) as Payment | undefined;
+  async execute(params, { db }) {
+    const outcome = await db.transaction<ActionExecutionResult | Error>(async (db) => {
+      const payment = await db.one('SELECT * FROM payments WHERE UPPER(id) = UPPER($1) FOR UPDATE', [params.paymentId]) as Payment | undefined;
 
-    if (!payment) {
-      throw new Error(`Payment ${params.paymentId} not found.`);
-    }
-    if (payment.status !== 'succeeded') {
-      throw new Error(
-        `Cannot refund payment ${payment.id}: status is '${payment.status}' (must be 'succeeded').`
-      );
-    }
+      if (!payment) {
+        throw new Error(`Payment ${params.paymentId} not found.`);
+      }
+      if (payment.status !== 'succeeded') {
+        throw new Error(
+          `Cannot refund payment ${payment.id}: status is '${payment.status}' (must be 'succeeded').`
+        );
+      }
 
-    const reason = params.reason?.trim() || 'Refund requested via WebIntentOS workflow';
-    const refundedAt = new Date().toISOString();
-    const beforeState = {
-      status: payment.status,
-      refunded_at: payment.refunded_at,
-      refund_reason: payment.refund_reason,
-    };
+      const reason = params.reason?.trim() || 'Refund requested via WebIntentOS workflow';
+      const refundedAt = new Date().toISOString();
+      const beforeState = {
+        status: payment.status,
+        refunded_at: payment.refunded_at,
+        refund_reason: payment.refund_reason,
+      };
 
-    db.transaction(() => {
-      db.prepare(
-        `UPDATE payments SET status = 'refunded', refunded_at = ?, refund_reason = ? WHERE id = ?`
-      ).run(refundedAt, reason, payment.id);
-      db.prepare(`UPDATE orders SET status = 'refunded' WHERE id = ?`).run(payment.order_id);
-    })();
+      await db.run(`UPDATE payments SET status = 'refunded', refunded_at = $1, refund_reason = $2 WHERE id = $3`, [refundedAt, reason, payment.id]);
+      await db.run(`UPDATE orders SET status = 'refunded' WHERE id = $1`, [payment.order_id]);
 
-    const updated = db.prepare('SELECT * FROM payments WHERE id = ?').get(payment.id) as Payment;
+      const updated = await db.one('SELECT * FROM payments WHERE id = $1', [payment.id]) as Payment;
 
-    return {
-      data: {
-        paymentId: updated.id,
-        status: updated.status,
-        refundedAt: updated.refunded_at,
-        refundReason: updated.refund_reason,
-      },
-      uiEffects: [
-        { type: 'refresh_data', payload: {} },
-        { type: 'navigate', payload: { route: `/payments/${updated.id}` } },
-      ],
-      beforeState,
-      afterState: {
-        status: updated.status,
-        refunded_at: updated.refunded_at,
-        refund_reason: updated.refund_reason,
-      },
-    };
+      return {
+        data: {
+          paymentId: updated.id,
+          status: updated.status,
+          refundedAt: updated.refunded_at,
+          refundReason: updated.refund_reason,
+        },
+        uiEffects: [
+          { type: 'refresh_data', payload: {} },
+          { type: 'navigate', payload: { route: `/payments/${updated.id}` } },
+        ],
+        beforeState,
+        afterState: {
+          status: updated.status,
+          refunded_at: updated.refunded_at,
+          refund_reason: updated.refund_reason,
+        },
+      };
+    });
+    if (outcome instanceof Error) throw outcome;
+    return outcome;
   },
-  verify(params, _result, { db }) {
-    const row = db
-      .prepare('SELECT id, status, refunded_at, order_id FROM payments WHERE UPPER(id) = UPPER(?)')
-      .get(params.paymentId) as
+  async verify(params, _result, { db }) {
+    const row = await db.one('SELECT id, status, refunded_at, order_id FROM payments WHERE UPPER(id) = UPPER($1)', [params.paymentId]) as
       | { id: string; status: string; refunded_at: string | null; order_id: string }
       | undefined;
     const order = row
-      ? (db.prepare('SELECT status FROM orders WHERE id = ?').get(row.order_id) as
+      ? (await db.one('SELECT status FROM orders WHERE id = $1', [row.order_id]) as
           | { status: string }
           | undefined)
       : undefined;
@@ -410,7 +388,7 @@ const searchOrdersAction: ActionDefinition<{
   allowedRoles: ['viewer', 'analyst', 'admin'],
   riskLevel: 'low',
   idempotent: true,
-  execute(params, { db }) {
+  async execute(params, { db }) {
     const conditions: string[] = [];
     const bind: Record<string, string> = {};
     if (params.query) {
@@ -424,15 +402,11 @@ const searchOrdersAction: ActionDefinition<{
       bind.status = params.status.toLowerCase();
     }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    const orders = db
-      .prepare(
-        `SELECT o.*, p.name as product_name
+    const orders = await db.all(`SELECT o.*, p.name as product_name
          FROM orders o
          LEFT JOIN products p ON p.id = o.product_id
          ${where}
-         ORDER BY o.created_at DESC`
-      )
-      .all(bind) as Order[];
+         ORDER BY o.created_at DESC`, bind) as Order[];
 
     return {
       data: {
@@ -457,11 +431,11 @@ const searchOrdersAction: ActionDefinition<{
       afterState: { matchedOrders: orders.length },
     };
   },
-  verify(_params, result) {
+  async verify(_params, result) {
     const count = Number(result.data.count ?? -1);
     return {
       ok: count >= 0,
-      message: `Verified ${count} orders returned from SQLite.`,
+      message: `Verified ${count} orders returned from PostgreSQL.`,
     };
   },
 };
@@ -475,8 +449,8 @@ const compareProductsAction: ActionDefinition<{ productIds: string[] }> = {
   allowedRoles: ['viewer', 'analyst', 'admin'],
   riskLevel: 'low',
   idempotent: true,
-  execute(params, { db }) {
-    const allProducts = db.prepare('SELECT * FROM products ORDER BY id ASC').all() as Product[];
+  async execute(params, { db }) {
+    const allProducts = await db.all('SELECT * FROM products ORDER BY id ASC') as Product[];
     const matched: Product[] = [];
     const seen = new Set<string>();
 
@@ -513,7 +487,7 @@ const compareProductsAction: ActionDefinition<{ productIds: string[] }> = {
       afterState: { comparedProductIds: matched.map((p) => p.id) },
     };
   },
-  verify(_params, result) {
+  async verify(_params, result) {
     const ids = (result.data.productIds as string[] | undefined) ?? [];
     return {
       ok: ids.length >= 2,
@@ -535,8 +509,8 @@ const generateReportAction: ActionDefinition<{
   allowedRoles: ['analyst', 'admin'],
   riskLevel: 'medium',
   idempotent: true,
-  execute(params, { session }) {
-    const report = generateAndSaveReport(
+  async execute(params, { session }) {
+    const report = await generateAndSaveReport(
       params.period ?? 'last_month',
       params.reportType ?? 'payments_summary',
       session.userName
@@ -563,9 +537,9 @@ const generateReportAction: ActionDefinition<{
       },
     };
   },
-  verify(_params, result, { db }) {
+  async verify(_params, result, { db }) {
     const reportId = String(result.data.reportId || '');
-    const row = db.prepare('SELECT id, total_orders FROM reports WHERE id = ?').get(reportId) as
+    const row = await db.one('SELECT id, total_orders FROM reports WHERE id = $1', [reportId]) as
       | { id: string; total_orders: number }
       | undefined;
     return {
@@ -586,10 +560,8 @@ const exportReportCsvAction: ActionDefinition<{ reportId: string }> = {
   allowedRoles: ['analyst', 'admin'],
   riskLevel: 'medium',
   idempotent: true,
-  execute(params, { db }) {
-    const report = db
-      .prepare('SELECT * FROM reports WHERE id = ?')
-      .get(params.reportId) as ReportRecord | undefined;
+  async execute(params, { db }) {
+    const report = await db.one('SELECT * FROM reports WHERE id = $1', [params.reportId]) as ReportRecord | undefined;
 
     if (!report) {
       throw new Error(`Report ${params.reportId} not found.`);
@@ -615,7 +587,7 @@ const exportReportCsvAction: ActionDefinition<{ reportId: string }> = {
       afterState: { reportId: report.id, csvBytes: Buffer.byteLength(csv, 'utf8') },
     };
   },
-  verify(_params, result) {
+  async verify(_params, result) {
     const bytes = Number(result.data.csvBytes ?? 0);
     return {
       ok: bytes > 0,
@@ -633,7 +605,7 @@ const navigateAction: ActionDefinition<{ route: string }> = {
   allowedRoles: ['viewer', 'analyst', 'admin'],
   riskLevel: 'low',
   idempotent: true,
-  execute(params) {
+  async execute(params) {
     return {
       data: { route: params.route },
       uiEffects: [{ type: 'navigate', payload: { route: params.route } }],
@@ -641,7 +613,7 @@ const navigateAction: ActionDefinition<{ route: string }> = {
       afterState: { route: params.route },
     };
   },
-  verify(params, result) {
+  async verify(params, result) {
     const ok = result.data.route === params.route;
     return {
       ok,
@@ -663,7 +635,7 @@ const applyFilterAction: ActionDefinition<{
   allowedRoles: ['viewer', 'analyst', 'admin'],
   riskLevel: 'low',
   idempotent: true,
-  execute(params) {
+  async execute(params) {
     return {
       data: { page: params.page, filters: params.filters },
       uiEffects: [
@@ -674,7 +646,7 @@ const applyFilterAction: ActionDefinition<{
       afterState: { page: params.page, filters: params.filters },
     };
   },
-  verify(params, result) {
+  async verify(params, result) {
     return {
       ok: result.data.page === params.page,
       message: `Confirmed filter application on /${params.page}.`,

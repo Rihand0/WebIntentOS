@@ -27,47 +27,42 @@ export async function POST(
     // optional body
   }
 
-  const db = getDb();
-  const payment = db
-    .prepare('SELECT * FROM payments WHERE UPPER(id) = UPPER(?)')
-    .get(id) as Payment | undefined;
+  return await getDb().transaction(async (db) => {
+    const payment = await db.one('SELECT * FROM payments WHERE UPPER(id) = UPPER($1) FOR UPDATE', [id]) as Payment | undefined;
 
-  if (!payment) {
-    return NextResponse.json({ error: `Payment ${id} not found` }, { status: 404 });
-  }
-  if (payment.status !== 'succeeded') {
-    return NextResponse.json(
-      { error: `Only succeeded payments can be refunded (current status: '${payment.status}').` },
-      { status: 400 }
-    );
-  }
+    if (!payment) {
+      return NextResponse.json({ error: `Payment ${id} not found` }, { status: 404 });
+    }
+    if (payment.status !== 'succeeded') {
+      return NextResponse.json(
+        { error: `Only succeeded payments can be refunded (current status: '${payment.status}').` },
+        { status: 400 }
+      );
+    }
 
-  const beforeState = { status: payment.status, refunded_at: payment.refunded_at };
-  const refundedAt = new Date().toISOString();
+    const beforeState = { status: payment.status, refunded_at: payment.refunded_at };
+    const refundedAt = new Date().toISOString();
 
-  db.transaction(() => {
-    db.prepare(
-      `UPDATE payments SET status = 'refunded', refunded_at = ?, refund_reason = ? WHERE id = ?`
-    ).run(refundedAt, reason, payment.id);
-    db.prepare(`UPDATE orders SET status = 'refunded' WHERE id = ?`).run(payment.order_id);
-  })();
+    await db.run(`UPDATE payments SET status = 'refunded', refunded_at = $1, refund_reason = $2 WHERE id = $3`, [refundedAt, reason, payment.id]);
+    await db.run(`UPDATE orders SET status = 'refunded' WHERE id = $1`, [payment.order_id]);
 
-  const updated = db.prepare('SELECT * FROM payments WHERE id = ?').get(payment.id) as Payment;
+    const updated = await db.one('SELECT * FROM payments WHERE id = $1', [payment.id]) as Payment;
 
-  appendAuditLog({
-    runId: `manual-${Date.now().toString(36)}`,
-    userName: session.userName,
-    role: session.role,
-    intent: `[Manual UI] Refund payment ${payment.id}`,
-    plan: [{ id: 'manual_1', action: 'refund_payment', params: { paymentId: payment.id, reason } }],
-    stepId: 'manual_1',
-    action: 'refund_payment',
-    params: { paymentId: payment.id, reason },
-    status: 'success',
-    error: null,
-    beforeState,
-    afterState: { status: updated.status, refunded_at: updated.refunded_at, refund_reason: reason },
+    await appendAuditLog({
+      runId: `manual-${Date.now().toString(36)}`,
+      userName: session.userName,
+      role: session.role,
+      intent: `[Manual UI] Refund payment ${payment.id}`,
+      plan: [{ id: 'manual_1', action: 'refund_payment', params: { paymentId: payment.id, reason } }],
+      stepId: 'manual_1',
+      action: 'refund_payment',
+      params: { paymentId: payment.id, reason },
+      status: 'success',
+      error: null,
+      beforeState,
+      afterState: { status: updated.status, refunded_at: updated.refunded_at, refund_reason: reason },
+    }, db);
+
+    return NextResponse.json({ payment: updated });
   });
-
-  return NextResponse.json({ payment: updated });
 }

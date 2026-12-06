@@ -1,4 +1,4 @@
-import type Database from 'better-sqlite3';
+import type { Db } from './index';
 
 function isoDaysAgo(daysAgo: number): string {
   const d = new Date();
@@ -22,11 +22,11 @@ function isoThisMonthDay(dayOfMonth: number): string {
   return d.toISOString();
 }
 
-export function seedDatabase(db: Database.Database): void {
-  const countRow = db.prepare('SELECT COUNT(*) as cnt FROM products').get() as { cnt: number };
+export async function seedDatabase(db: Db): Promise<void> {
+  const countRow = await db.one('SELECT COUNT(*)::int as cnt FROM products') as { cnt: number };
   if (countRow.cnt > 0) return;
 
-  const insertProduct = db.prepare(`
+  const insertProduct = `
     INSERT INTO products (
       id, sku, name, category, price_cents, fee_rate_bps, settlement_hours,
       uptime_sla, supported_currencies, fraud_protection_tier, stock_status, description
@@ -34,7 +34,7 @@ export function seedDatabase(db: Database.Database): void {
       @id, @sku, @name, @category, @price_cents, @fee_rate_bps, @settlement_hours,
       @uptime_sla, @supported_currencies, @fraud_protection_tier, @stock_status, @description
     )
-  `);
+  `;
 
   const products = [
     {
@@ -123,10 +123,10 @@ export function seedDatabase(db: Database.Database): void {
     },
   ];
 
-  const insertOrder = db.prepare(`
+  const insertOrder = `
     INSERT INTO orders (id, customer_name, customer_email, product_id, quantity, total_cents, status, created_at)
     VALUES (@id, @customer_name, @customer_email, @product_id, @quantity, @total_cents, @status, @created_at)
-  `);
+  `;
 
   const orders = [
     {
@@ -231,7 +231,7 @@ export function seedDatabase(db: Database.Database): void {
     },
   ];
 
-  const insertPayment = db.prepare(`
+  const insertPayment = `
     INSERT INTO payments (
       id, order_id, customer_name, amount_cents, currency, method, card_last4,
       status, failure_code, failure_reason, failure_diagnosis, gateway_txn_id,
@@ -241,7 +241,7 @@ export function seedDatabase(db: Database.Database): void {
       @status, @failure_code, @failure_reason, @failure_diagnosis, @gateway_txn_id,
       @retry_count, @refunded_at, @refund_reason, @created_at
     )
-  `);
+  `;
 
   const payments = [
     {
@@ -431,11 +431,9 @@ export function seedDatabase(db: Database.Database): void {
     },
   ];
 
-  const tx = db.transaction(() => {
-    for (const p of products) insertProduct.run(p);
-    for (const o of orders) insertOrder.run(o);
-    for (const pay of payments) insertPayment.run(pay);
-  });
-
-  tx();
+  {
+    for (const p of products) await db.run(insertProduct, p);
+    for (const o of orders) await db.run(insertOrder, o);
+    for (const pay of payments) await db.run(insertPayment, pay);
+  }
 }

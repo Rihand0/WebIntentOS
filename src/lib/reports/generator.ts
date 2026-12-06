@@ -25,11 +25,11 @@ function getDateWindow(period: ReportPeriod): { startIso: string | null; endIso:
   return { startIso: null, endIso: null, label: 'All Time' };
 }
 
-export function generateAndSaveReport(
+export async function generateAndSaveReport(
   period: ReportPeriod,
   reportType: string,
   createdBy: string
-): ReportRecord {
+): Promise<ReportRecord> {
   const db = getDb();
   const window = getDateWindow(period);
 
@@ -45,13 +45,9 @@ export function generateAndSaveReport(
   }
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
-  const payments = db
-    .prepare(`SELECT * FROM payments ${where} ORDER BY created_at DESC`)
-    .all(params) as Payment[];
+  const payments = await db.all(`SELECT * FROM payments ${where} ORDER BY created_at DESC`, params) as Payment[];
 
-  const ordersCountRow = db
-    .prepare(`SELECT COUNT(*) as cnt FROM orders ${where}`)
-    .get(params) as { cnt: number };
+  const ordersCountRow = await db.one(`SELECT COUNT(*)::int as cnt FROM orders ${where}`, params) as { cnt: number };
 
   let totalRevenueCents = 0;
   let succeededPayments = 0;
@@ -108,7 +104,7 @@ export function generateAndSaveReport(
     created_at: createdAt,
   };
 
-  db.prepare(`
+  await db.run(`
     INSERT INTO reports (
       id, title, period, report_type, total_orders, total_revenue_cents,
       succeeded_payments, failed_payments, refunded_payments, summary_json,
@@ -118,7 +114,7 @@ export function generateAndSaveReport(
       @succeeded_payments, @failed_payments, @refunded_payments, @summary_json,
       @created_by, @created_at
     )
-  `).run(record);
+  `, record);
 
   return record;
 }

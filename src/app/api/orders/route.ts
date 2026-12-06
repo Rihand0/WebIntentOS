@@ -23,15 +23,11 @@ export async function GET(request: NextRequest) {
   }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-  const orders = db
-    .prepare(
-      `SELECT o.*, p.name as product_name
+  const orders = await db.all(`SELECT o.*, p.name as product_name
        FROM orders o
        LEFT JOIN products p ON p.id = o.product_id
        ${where}
-       ORDER BY o.created_at DESC`
-    )
-    .all(params) as Order[];
+       ORDER BY o.created_at DESC`, params) as Order[];
 
   return NextResponse.json({ orders });
 }
